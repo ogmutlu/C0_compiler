@@ -7,5 +7,11 @@ public sealed interface ExpressionTree extends Tree permits
     LiteralTree,
     TernaryTree,
     UnaryOperationTree,
-    FunctionCallTree {
+    FunctionCallTree,
+    NullTree,
+    DereferenceTree,
+    FieldAccessTree,
+    ArrayAccessTree,
+    AllocTree,
+    AllocArrayTree {
 }

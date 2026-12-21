@@ -2,12 +2,14 @@ package edu.kit.kastel.vads.compiler.ir;
 
 import edu.kit.kastel.vads.compiler.ir.node.Block;
 import edu.kit.kastel.vads.compiler.ir.node.DivNode;
-import edu.kit.kastel.vads.compiler.ir.node.FunctionParameterNode;
 import edu.kit.kastel.vads.compiler.ir.node.ModNode;
 import edu.kit.kastel.vads.compiler.ir.node.Node;
 import edu.kit.kastel.vads.compiler.ir.optimize.Optimizer;
 import edu.kit.kastel.vads.compiler.ir.util.DebugInfo;
 import edu.kit.kastel.vads.compiler.ir.util.DebugInfoHelper;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocArrayTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ArrayAccessTree;
 import edu.kit.kastel.vads.compiler.parser.ast.AssignmentTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BinaryOperationTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BlockTree;
@@ -15,7 +17,10 @@ import edu.kit.kastel.vads.compiler.parser.ast.BooleanLiteralTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BreakTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ContinueTree;
 import edu.kit.kastel.vads.compiler.parser.ast.DeclarationTree;
+import edu.kit.kastel.vads.compiler.parser.ast.DereferenceTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ExpressionTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ForTree;
 import edu.kit.kastel.vads.compiler.parser.ast.FunctionCallTree;
 import edu.kit.kastel.vads.compiler.parser.ast.FunctionParameterTree;
@@ -26,22 +31,30 @@ import edu.kit.kastel.vads.compiler.parser.ast.LValueIdentTree;
 import edu.kit.kastel.vads.compiler.parser.ast.LiteralTree;
 import edu.kit.kastel.vads.compiler.parser.ast.NameTree;
 import edu.kit.kastel.vads.compiler.parser.ast.NoOpTree;
+import edu.kit.kastel.vads.compiler.parser.ast.NullTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ProgramTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ReturnTree;
 import edu.kit.kastel.vads.compiler.parser.ast.StatementTree;
+import edu.kit.kastel.vads.compiler.parser.ast.StructTree;
 import edu.kit.kastel.vads.compiler.parser.ast.Tree;
 import edu.kit.kastel.vads.compiler.parser.ast.TypeTree;
 import edu.kit.kastel.vads.compiler.parser.ast.UnaryOperationTree;
 import edu.kit.kastel.vads.compiler.parser.ast.WhileTree;
 import edu.kit.kastel.vads.compiler.parser.ast.TernaryTree;
 import edu.kit.kastel.vads.compiler.parser.symbol.Name;
+import edu.kit.kastel.vads.compiler.parser.type.StructType;
+import edu.kit.kastel.vads.compiler.parser.type.Type;
+import edu.kit.kastel.vads.compiler.lexer.KeywordType;
 import edu.kit.kastel.vads.compiler.parser.visitor.Visitor;
 import edu.kit.kastel.vads.compiler.ir.node.Phi;
+
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.BinaryOperator;
 
@@ -55,9 +68,13 @@ import java.util.function.BinaryOperator;
 public class SsaTranslation {
     private final FunctionTree function;
     private final GraphConstructor constructor;
+    private final Map<ExpressionTree, Type> types;
+    private final MemoryLayout layout;
 
-    public SsaTranslation(FunctionTree function, Optimizer optimizer) {
+    public SsaTranslation(FunctionTree function, Optimizer optimizer, Map<ExpressionTree, Type> types, MemoryLayout layout) {
         this.function = function;
+        this.types = types;
+        this.layout = layout;
         this.constructor = new GraphConstructor(optimizer, function.name().name().asString());
     }
 
@@ -87,6 +104,9 @@ public class SsaTranslation {
         private final Deque<DebugInfo> debugStack = new ArrayDeque<>();
         private final Deque<Block> loopHeadersAndIncrs = new ArrayDeque<>();
         private final Deque<Block> loopExits = new ArrayDeque<>();
+
+        private record Address(Node base, int offset) {
+        }
 
         private void pushSpan(Tree tree) {
             this.debugStack.push(DebugInfoHelper.getDebugInfo());
@@ -124,9 +144,111 @@ public class SsaTranslation {
                     }
                     data.writeVariable(name.name(), data.currentBlock(), rhs);
                 }
+                case DereferenceTree dereference -> store(dereference, assignmentTree.expression(), desugar, data);
+                case FieldAccessTree fieldAccess -> store(fieldAccess, assignmentTree.expression(), desugar, data);
+                case ArrayAccessTree arrayAccess -> store(arrayAccess, assignmentTree.expression(), desugar, data);
             }
             popSpan();
             return NOT_AN_EXPRESSION;
+        }
+
+        private void store(ExpressionTree target, ExpressionTree expression, @Nullable BinaryOperator<Node> desugar, SsaTranslation data) {
+            Address address = address(target, data);
+            Node value = expression.accept(this, data).orElseThrow();
+            if (desugar != null) {
+                value = desugar.apply(load(address, data.types.get(target), data), value);
+            }
+            boolean wide = MemoryLayout.isWide(data.types.get(target));
+            projResult(data, data.constructor.newStore(address.base(), address.offset(), value, wide));
+        }
+
+        private Node load(Address address, Type type, SsaTranslation data) {
+            return projResult(data, data.constructor.newLoad(address.base(), address.offset(), MemoryLayout.isWide(type)));
+        }
+
+        /// Evaluates everything that is needed to access the place in memory without actually accessing it.
+        private Address address(ExpressionTree expression, SsaTranslation data) {
+            return switch (expression) {
+                case DereferenceTree(var pointer, _) -> {
+                    Node node = pointer.accept(this, data).orElseThrow();
+                    if (!data.types.get(expression).isSmall()) {
+                        // only parts of the value are accessed later on, but dereferencing must already fail here
+                        projResult(data, data.constructor.newNullCheck(node));
+                    }
+                    yield new Address(node, 0);
+                }
+                case FieldAccessTree(var struct, var field) -> {
+                    Address address = address(struct, data);
+                    int offset = data.layout.offset((StructType) data.types.get(struct), field.name());
+                    yield new Address(address.base(), address.offset() + offset);
+                }
+                case ArrayAccessTree(var array, var index, _) -> {
+                    Node arrayNode = array.accept(this, data).orElseThrow();
+                    Node indexNode = index.accept(this, data).orElseThrow();
+                    int elementSize = data.layout.size(data.types.get(expression));
+                    yield new Address(projResult(data, data.constructor.newArrayElement(arrayNode, indexNode, elementSize)), 0);
+                }
+                default -> throw new IllegalArgumentException("not a place in memory " + expression);
+            };
+        }
+
+        private Optional<Node> loadExpression(ExpressionTree expression, SsaTranslation data) {
+            pushSpan(expression);
+            Node value = load(address(expression, data), data.types.get(expression), data);
+            popSpan();
+            return Optional.of(value);
+        }
+
+        @Override
+        public Optional<Node> visit(DereferenceTree dereferenceTree, SsaTranslation data) {
+            return loadExpression(dereferenceTree, data);
+        }
+
+        @Override
+        public Optional<Node> visit(FieldAccessTree fieldAccessTree, SsaTranslation data) {
+            return loadExpression(fieldAccessTree, data);
+        }
+
+        @Override
+        public Optional<Node> visit(ArrayAccessTree arrayAccessTree, SsaTranslation data) {
+            return loadExpression(arrayAccessTree, data);
+        }
+
+        @Override
+        public Optional<Node> visit(NullTree nullTree, SsaTranslation data) {
+            pushSpan(nullTree);
+            Node node = data.constructor.newConstInt(0);
+            popSpan();
+            return Optional.of(node);
+        }
+
+        @Override
+        public Optional<Node> visit(AllocTree allocTree, SsaTranslation data) {
+            pushSpan(allocTree);
+            Node size = data.constructor.newConstInt(data.layout.size(allocTree.type().type()));
+            Node call = call(KeywordType.ALLOC.keyword(), List.of(size), data);
+            popSpan();
+            return Optional.of(call);
+        }
+
+        @Override
+        public Optional<Node> visit(AllocArrayTree allocArrayTree, SsaTranslation data) {
+            pushSpan(allocArrayTree);
+            Node length = allocArrayTree.length().accept(this, data).orElseThrow();
+            Node size = data.constructor.newConstInt(data.layout.size(allocArrayTree.type().type()));
+            Node call = call(KeywordType.ALLOC_ARRAY.keyword(), List.of(length, size), data);
+            popSpan();
+            return Optional.of(call);
+        }
+
+        @Override
+        public Optional<Node> visit(StructTree structTree, SsaTranslation data) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Node> visit(FieldTree fieldTree, SsaTranslation data) {
+            throw new UnsupportedOperationException();
         }
 
         @Override
@@ -156,6 +278,7 @@ public class SsaTranslation {
 
             Node lhs = binaryOperationTree.lhs().accept(this, data).orElseThrow();
             Node rhs = binaryOperationTree.rhs().accept(this, data).orElseThrow();
+            boolean wide = MemoryLayout.isWide(data.types.get(binaryOperationTree.lhs()));
             Node res = switch (binaryOperationTree.operatorType()) {
                 case MINUS -> data.constructor.newSub(lhs, rhs);
                 case PLUS -> data.constructor.newAdd(lhs, rhs);
@@ -168,8 +291,8 @@ public class SsaTranslation {
                 case LE -> data.constructor.newLe(lhs, rhs);
                 case GT -> data.constructor.newGt(lhs, rhs);
                 case GE -> data.constructor.newGe(lhs, rhs);
-                case EQ -> data.constructor.newEq(lhs, rhs);
-                case NE -> data.constructor.newNe(lhs, rhs);
+                case EQ -> data.constructor.newEq(lhs, rhs, wide);
+                case NE -> data.constructor.newNe(lhs, rhs, wide);
                 case BITWISE_AND -> data.constructor.newBitwiseAnd(lhs, rhs);
                 case BITWISE_XOR -> data.constructor.newBitwiseXor(lhs, rhs);
                 case BITWISE_OR -> data.constructor.newBitwiseOr(lhs, rhs);
@@ -190,11 +313,11 @@ public class SsaTranslation {
         public Optional<Node> visit(BlockTree blockTree, SsaTranslation data) {
             pushSpan(blockTree);
             for (StatementTree statement : blockTree.statements()) {
-                statement.accept(this, data);
                 // skip everything after a return in a block
-                if (statement instanceof ReturnTree || statement instanceof BreakTree || statement instanceof ContinueTree) {
+                if (!data.constructor.isReachable()) {
                     break;
                 }
+                statement.accept(this, data);
             }
             popSpan();
             return NOT_AN_EXPRESSION;
@@ -216,8 +339,9 @@ public class SsaTranslation {
             pushSpan(functionTree);
             Node start = data.constructor.newStart();
             data.constructor.writeCurrentSideEffect(data.constructor.newSideEffectProj(start));
-            for (FunctionParameterTree parameter : functionTree.parameters()) {
-                parameter.accept(this, data);
+            for (int i = 0; i < functionTree.parameters().size(); i++) {
+                Name name = functionTree.parameters().get(i).name().name();
+                data.writeVariable(name, data.currentBlock(), data.constructor.newFunctionParameter(name.asString(), i));
             }
             functionTree.body().accept(this, data);
             popSpan();
@@ -281,8 +405,7 @@ public class SsaTranslation {
         public Optional<Node> visit(ReturnTree returnTree, SsaTranslation data) {
             pushSpan(returnTree);
             Node node = returnTree.expression().accept(this, data).orElseThrow();
-            Node ret = data.constructor.newReturn(node);
-            data.constructor.graph().endBlock().addPredecessor(ret);
+            data.constructor.newReturn(node);
             popSpan();
             return NOT_AN_EXPRESSION;
         }
@@ -298,9 +421,13 @@ public class SsaTranslation {
             if (!(divMod instanceof DivNode || divMod instanceof ModNode)) {
                 return divMod;
             }
-            Node projSideEffect = data.constructor.newSideEffectProj(divMod);
+            return projResult(data, divMod);
+        }
+
+        private Node projResult(SsaTranslation data, Node node) {
+            Node projSideEffect = data.constructor.newSideEffectProj(node);
             data.constructor.writeCurrentSideEffect(projSideEffect);
-            return data.constructor.newResultProj(divMod);
+            return data.constructor.newResultProj(node);
         }
 
         @Override
@@ -309,7 +436,7 @@ public class SsaTranslation {
             if (loopExits.isEmpty()) {
                 throw new IllegalStateException("break statement outside of loop");
             }
-            data.constructor.newJump(data.currentBlock(), loopExits.peek());
+            data.constructor.newJump(loopExits.peek());
             popSpan();
             return NOT_AN_EXPRESSION;
         }
@@ -320,7 +447,7 @@ public class SsaTranslation {
             if (loopHeadersAndIncrs.isEmpty()) {
                 throw new IllegalStateException("continue statement outside of loop");
             }
-            data.constructor.newJump(data.currentBlock(), loopHeadersAndIncrs.peek());
+            data.constructor.newJump(loopHeadersAndIncrs.peek());
             popSpan();
             return NOT_AN_EXPRESSION;
         }
@@ -330,9 +457,6 @@ public class SsaTranslation {
             pushSpan(forTree);
             
             forTree.initializer().accept(this, data);
-            // new WhileTree(forTree.condition(), 
-            //               new BlockTree(List.of(forTree.body(), forTree.increment()), forTree.span()), 
-            //               forTree.span()).accept(this, data);
 
             // Create blocks for the while loop structure
             Block headerBlock = data.constructor.newBlock();  // Block containing condition check
@@ -345,27 +469,27 @@ public class SsaTranslation {
             loopExits.push(exitBlock);
 
             // Jump from current block to header block where condition is checked
-            data.constructor.newJump(data.currentBlock(), headerBlock);
+            data.constructor.newJump(headerBlock);
 
             // Set current block to header and evaluate the condition
             data.constructor.setCurrentBlock(headerBlock);
             Node condition = forTree.condition().accept(this, data).orElseThrow();
 
             // Create branch based on condition - if true go to body, if false exit loop
-            data.constructor.newBranch(data.currentBlock(), condition, bodyBlock, exitBlock);
+            data.constructor.newBranch(condition, bodyBlock, exitBlock);
 
             // Process the loop body
             data.constructor.setCurrentBlock(bodyBlock);
             data.constructor.sealBlock(bodyBlock);
             forTree.body().accept(this, data);
 
-            if (!returnsBreaksContinues(forTree.body())) {
-                data.constructor.newJump(data.currentBlock(), incrementBlock);
-            }
+            data.constructor.newJump(incrementBlock);
             data.constructor.setCurrentBlock(incrementBlock);
-            forTree.increment().accept(this, data);
             data.constructor.sealBlock(incrementBlock);
-            data.constructor.newJump(data.currentBlock(), headerBlock);
+            if (data.constructor.isReachable()) {
+                forTree.increment().accept(this, data);
+            }
+            data.constructor.newJump(headerBlock);
             data.constructor.sealBlock(headerBlock);
 
             // Continue with exit block after loop
@@ -393,25 +517,20 @@ public class SsaTranslation {
             Node condition = ifTree.condition().accept(this, data).orElseThrow();
             
             // Create branch node
-            data.constructor.newBranch(data.currentBlock(), condition, thenBlock, elseBlock);
+            data.constructor.newBranch(condition, thenBlock, elseBlock);
             
             // Process then branch
             data.constructor.setCurrentBlock(thenBlock);
             data.constructor.sealBlock(thenBlock);
             ifTree.thenBranch().accept(this, data);
-            
-            if (!returnsBreaksContinues(ifTree.thenBranch())) {
-                data.constructor.newJump(data.currentBlock(), mergeBlock);
-            }
+            data.constructor.newJump(mergeBlock);
             
             // Process else branch if it exists
             if (ifTree.elseBranch() != null) {
                 data.constructor.setCurrentBlock(elseBlock);
                 data.constructor.sealBlock(elseBlock);
                 ifTree.elseBranch().accept(this, data);
-                if (!returnsBreaksContinues(ifTree.elseBranch())) {
-                    data.constructor.newJump(data.currentBlock(), mergeBlock);
-                }
+                data.constructor.newJump(mergeBlock);
             }
             
             // Continue with merge block
@@ -436,23 +555,21 @@ public class SsaTranslation {
             loopExits.push(exitBlock);
 
             // Jump from current block to header block where condition is checked
-            data.constructor.newJump(data.currentBlock(), headerBlock);
+            data.constructor.newJump(headerBlock);
 
             // Set current block to header and evaluate the condition
             data.constructor.setCurrentBlock(headerBlock);
             Node condition = whileTree.condition().accept(this, data).orElseThrow();
 
             // Create branch based on condition - if true go to body, if false exit loop
-            data.constructor.newBranch(data.currentBlock(), condition, bodyBlock, exitBlock);
+            data.constructor.newBranch(condition, bodyBlock, exitBlock);
 
             // Process the loop body
             data.constructor.setCurrentBlock(bodyBlock);
             data.constructor.sealBlock(bodyBlock);
             whileTree.body().accept(this, data);
 
-            if (!returnsBreaksContinues(whileTree.body())) {
-                data.constructor.newJump(data.currentBlock(), headerBlock);
-            }
+            data.constructor.newJump(headerBlock);
             data.constructor.sealBlock(headerBlock);
 
             // Continue with exit block after loop
@@ -480,21 +597,19 @@ public class SsaTranslation {
             Node condition = ternaryTree.condition().accept(this, data).orElseThrow();
             
             // Create branch node
-            data.constructor.newBranch(data.currentBlock(), condition, trueBlock, falseBlock);
-            //System.out.println("Creating branch from" + data.currentBlock().label() + " to " + trueBlock.label() + " and " + falseBlock.label());
+            data.constructor.newBranch(condition, trueBlock, falseBlock);
             
             // Process true expression
             data.constructor.setCurrentBlock(trueBlock);
             data.constructor.sealBlock(trueBlock);
             Node trueValue = ternaryTree.trueExpr().accept(this, data).orElseThrow();
-            data.constructor.newJump(data.currentBlock(), mergeBlock);
+            data.constructor.newJump(mergeBlock);
             
             // Process false expression
             data.constructor.setCurrentBlock(falseBlock);
             data.constructor.sealBlock(falseBlock);
             Node falseValue = ternaryTree.falseExpr().accept(this, data).orElseThrow();
-            data.constructor.newJump(data.currentBlock(), mergeBlock);
-            //System.out.println("Creating jump from" + falseBlock.label());
+            data.constructor.newJump(mergeBlock);
             
             // Continue with merge block
             data.constructor.setCurrentBlock(mergeBlock);
@@ -509,18 +624,8 @@ public class SsaTranslation {
             return Optional.of(phi);
         }
 
-        private boolean returnsBreaksContinues(StatementTree statement) {
-            if (statement instanceof ReturnTree || statement instanceof BreakTree || statement instanceof ContinueTree) {
-                return true;
-            }
-            if (statement instanceof BlockTree block) {
-                for (StatementTree s : block.statements()) {
-                    if (returnsBreaksContinues(s)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
+        private Node call(String name, List<Node> arguments, SsaTranslation data) {
+            return projResult(data, data.constructor.newFunctionCall(name, arguments));
         }
 
         @Override
@@ -530,17 +635,14 @@ public class SsaTranslation {
             for (ExpressionTree argument : functionCallTree.arguments()) {
                 arguments.add(argument.accept(this, data).orElseThrow());
             }
+            Node call = call(functionCallTree.name().name().asString(), arguments, data);
             popSpan();
-            return Optional.of(data.constructor.newFunctionCall(functionCallTree.name().name().asString(), data.currentBlock(), arguments));
+            return Optional.of(call);
         }
 
         @Override
         public Optional<Node> visit(FunctionParameterTree functionParameterTree, SsaTranslation data) {
-            pushSpan(functionParameterTree);
-            Node parameter = data.constructor.newFunctionParameter(functionParameterTree.name().name().asString(), functionParameterTree.type().type());
-            data.writeVariable(functionParameterTree.name().name(), data.currentBlock(), parameter);
-            popSpan();
-            return Optional.of(parameter);
+            throw new UnsupportedOperationException();
         }
     }
 

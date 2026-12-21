@@ -1,5 +1,13 @@
 package edu.kit.kastel.vads.compiler.parser.visitor;
 
+import edu.kit.kastel.vads.compiler.parser.ast.NullTree;
+import edu.kit.kastel.vads.compiler.parser.ast.DereferenceTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ArrayAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocArrayTree;
+import edu.kit.kastel.vads.compiler.parser.ast.StructTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldTree;
 import edu.kit.kastel.vads.compiler.parser.ast.AssignmentTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BinaryOperationTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BooleanLiteralTree;
@@ -71,4 +79,20 @@ public interface Visitor<T, R> {
     R visit(FunctionCallTree functionCallTree, T data);
 
     R visit(FunctionParameterTree functionParameterTree, T data);
+
+    R visit(NullTree nullTree, T data);
+
+    R visit(DereferenceTree dereferenceTree, T data);
+
+    R visit(FieldAccessTree fieldAccessTree, T data);
+
+    R visit(ArrayAccessTree arrayAccessTree, T data);
+
+    R visit(AllocTree allocTree, T data);
+
+    R visit(AllocArrayTree allocArrayTree, T data);
+
+    R visit(StructTree structTree, T data);
+
+    R visit(FieldTree fieldTree, T data);
 }

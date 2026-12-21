@@ -2,18 +2,19 @@ package edu.kit.kastel.vads.compiler.ir.node;
 
 public final class Phi extends Node {
 
-    private boolean sideEffectPhi = false;
+    private final boolean sideEffectPhi;
 
     public Phi(Block block) {
+        this(block, false);
+    }
+
+    public Phi(Block block, boolean sideEffectPhi) {
         super(block);
+        this.sideEffectPhi = sideEffectPhi;
     }
 
     public void appendOperand(Node node) {
         addPredecessor(node);
-    }
-
-    public void setSideEffectPhi() {
-        this.sideEffectPhi = true;
     }
 
     public boolean isSideEffectPhi() {

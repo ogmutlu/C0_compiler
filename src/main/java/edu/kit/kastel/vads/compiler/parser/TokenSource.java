@@ -34,6 +34,13 @@ public class TokenSource {
         return this.tokens.get(this.idx);
     }
 
+    public Token peek(int offset) {
+        if (this.idx + offset >= this.tokens.size()) {
+            throw new ParseException("reached end of file");
+        }
+        return this.tokens.get(this.idx + offset);
+    }
+
     public Keyword expectKeyword(KeywordType type) {
         Token token = peek();
         if (!(token instanceof Keyword kw) || kw.type() != type) {
@@ -60,6 +67,7 @@ public class TokenSource {
         this.idx++;
         return op;
     }
+
     public Identifier expectIdentifier() {
         Token token = peek();
         if (!(token instanceof Identifier ident)) {

@@ -3,14 +3,13 @@ package edu.kit.kastel.vads.compiler.ir;
 import edu.kit.kastel.vads.compiler.ir.node.Block;
 import edu.kit.kastel.vads.compiler.ir.node.Node;
 
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.SequencedSet;
-import java.util.Set;
 
 public class IrGraph {
-    private final Map<Node, SequencedSet<Node>> successors = new IdentityHashMap<>();
+    private final Map<Node, List<Node>> successors = new IdentityHashMap<>();
     private final Block startBlock;
     private final Block endBlock;
     private final String name;
@@ -22,20 +21,16 @@ public class IrGraph {
     }
 
     public void registerSuccessor(Node node, Node successor) {
-        this.successors.computeIfAbsent(node, _ -> new LinkedHashSet<>()).add(successor);
+        this.successors.computeIfAbsent(node, _ -> new ArrayList<>()).add(successor);
     }
 
     public void removeSuccessor(Node node, Node oldSuccessor) {
-        this.successors.computeIfAbsent(node, _ -> new LinkedHashSet<>()).remove(oldSuccessor);
+        this.successors.getOrDefault(node, List.of()).removeIf(successor -> successor == oldSuccessor);
     }
 
-    /// {@return the set of nodes that have the given node as one of their inputs}
-    public Set<Node> successors(Node node) {
-        SequencedSet<Node> successors = this.successors.get(node);
-        if (successors == null) {
-            return Set.of();
-        }
-        return Set.copyOf(successors);
+    /// {@return the nodes that have the given node as one of their inputs}
+    public List<Node> successors(Node node) {
+        return List.copyOf(this.successors.getOrDefault(node, List.of()));
     }
 
     public Block startBlock() {

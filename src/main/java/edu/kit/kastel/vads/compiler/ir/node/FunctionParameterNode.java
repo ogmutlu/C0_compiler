@@ -1,14 +1,21 @@
 package edu.kit.kastel.vads.compiler.ir.node;
 
-import edu.kit.kastel.vads.compiler.parser.type.Type;
-
 public final class FunctionParameterNode extends Node {
     private final String name;
-    private final Type type;
+    private final int index;
 
-    public FunctionParameterNode(String name, Type type, Block block) {
+    public FunctionParameterNode(Block block, String name, int index) {
         super(block);
         this.name = name;
-        this.type = type;
+        this.index = index;
+    }
+
+    public int index() {
+        return this.index;
+    }
+
+    @Override
+    protected String info() {
+        return "[" + this.name + "]";
     }
 }

@@ -56,6 +56,10 @@ public record Operator(OperatorType type, Span span) implements Token {
         EQ("=="),
         NE("!="),
 
+        // Field access operators
+        ARROW("->"),
+        DOT("."),
+
         // Ternary operator
         QUESTION("?"),
         COLON(":");

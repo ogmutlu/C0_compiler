@@ -2,160 +2,116 @@ package edu.kit.kastel.vads.compiler.backend.aasm;
 
 import edu.kit.kastel.vads.compiler.ir.IrGraph;
 import edu.kit.kastel.vads.compiler.ir.node.Block;
+import edu.kit.kastel.vads.compiler.ir.node.BranchNode;
+import edu.kit.kastel.vads.compiler.ir.node.ConstIntNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionParameterNode;
+import edu.kit.kastel.vads.compiler.ir.node.JumpNode;
 import edu.kit.kastel.vads.compiler.ir.node.Node;
 import edu.kit.kastel.vads.compiler.ir.node.Phi;
 import edu.kit.kastel.vads.compiler.ir.node.ProjNode;
+import edu.kit.kastel.vads.compiler.ir.node.ReturnNode;
 import edu.kit.kastel.vads.compiler.ir.node.StartNode;
+import edu.kit.kastel.vads.compiler.ir.node.UndefNode;
+
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
+/// Collects all blocks with the nodes that need code and brings them into an executable order.
 public class NodeCollector {
 
   private final IrGraph graph;
-  private final List<Block> blocks = new ArrayList<>();
-  private Map<Node, Integer> FINS;
+  private final Set<Block> blocks = new LinkedHashSet<>();
 
   public NodeCollector(IrGraph graph) {
     this.graph = graph;
   }
 
+  /// {@return all blocks except for the end block in reverse postorder, starting with the start block}
   public List<Block> collect() {
-    Set<Node> visited = new HashSet<>();
-    visited.add(graph.endBlock());
-    markSideEffectPhis(graph.endBlock(),  visited);
-    visited.clear();
-
-
-    visited.add(graph.endBlock());
-    scan(graph.endBlock(), visited);
-
+    scan(graph.endBlock(), identitySet());
+    blocks.remove(graph.endBlock());
     blocks.forEach(this::toposort);
 
-    return blocks;
+    List<Block> order = new ArrayList<>();
+    postorder(graph.startBlock(), identitySet(), order);
+    return order.reversed();
   }
 
-  private void checkOrdering(Block b) {
-    for (int i = 0; i < b.nodes().size(); i++) {
-      for (int j = 0; j < b.nodes().size(); j++) {
-        Node n1 = b.nodes().get(i);
-        Node n2 = b.nodes().get(j);
-
-        if (n1.predecessors().contains(n2) && i < j) {
-          throw new IllegalArgumentException("Reordering Problem:" + n1 + " < " + n2);
-        }
-      }
-    }
-  }
-
-  private int current;
-  private List<Node> visited;
-
-  private void toposort(Block block) {
-    FINS = new HashMap<>();
-    visited = new ArrayList<>();
-    current = 0;
-    for (Node n : block.nodes()) {
-      if (!visited.contains(n)) {
-        dfs(n);
-      }
-    }
-
-    // Create a mutable copy of the nodes list and sort it
-    List<Node> mutableNodes = new ArrayList<>(block.nodes());
-    mutableNodes.sort((x,y) -> Integer.compare(FINS.get(x), FINS.get(y)));
-    
-    // Update the block's nodes with the sorted list
-    block.setNodes(mutableNodes);
-
-    checkOrdering(block);
-  }
-
-  private void dfs(Node n) {
-    visited.add(n);
-    for (Node pred: n.predecessors()) {
-      if (pred.block() == n.block() && !(pred instanceof Phi)) {
-        if (!visited.contains(pred)) {
-          dfs(pred);
-        }
-      }
-
-    }
-
-    FINS.put(n, current);
-    current += 1;
-  }
-
-  private void markSideEffectPhis(Node node, Set<Node> visited) {
-    if (node instanceof Phi phi) {
-      if (isSideEffectPhi(phi, new HashSet<>(Set.of(phi)))) {
-        phi.setSideEffectPhi();
-      }
-    }
-
-    for (Node pred : node.predecessors()) {
-      if (visited.add(pred)) {
-        markSideEffectPhis(pred, visited);
-      }
-    }
-
-    if (visited.add(node.block()))
-      markSideEffectPhis(node.block(), visited);
-  }
-
-  private boolean isSideEffectPhi(Node node , Set<Node> visited) {
-    if (node instanceof ProjNode proj) {
-      return proj.projectionInfo() == ProjNode.SimpleProjectionInfo.SIDE_EFFECT;
-    }
-
-    boolean isSideEffectPhi = false;
-    for (Node pred : node.predecessors()) {
-      if (visited.add(pred)) {
-        if (isSideEffectPhi(pred, visited)) {
-          isSideEffectPhi = true;
-        }
-      }
-    }
-
-    return isSideEffectPhi;
+  private static Set<Node> identitySet() {
+    return Collections.newSetFromMap(new IdentityHashMap<>());
   }
 
   private void scan(Node node, Set<Node> visited) {
-
-    for (Node predecessor : node.predecessors()) {
-      if (visited.add(predecessor)) {
-        scan(predecessor, visited);
-      }
+    if (!visited.add(node)) {
+      return;
     }
-
-    if (visited.add(node.block()))
-      scan(node.block(), visited);
+    for (Node predecessor : node.predecessors()) {
+      scan(predecessor, visited);
+    }
+    scan(node.block(), visited);
 
     if (node instanceof Block block) {
       this.blocks.add(block);
-    }
-
-    if (!ignore(node)) {
-      node.block().addNode(node);
-    }
-
-    if (node instanceof Phi phi && !phi.isSideEffectPhi()) {
-      for (int i = 0; i < phi.predecessors().size(); i++) {
-        if (phi.block().predecessors().size() > i) {
-          Block block = phi.block().predecessor(i).block();
-          block.addPhi(phi, i);
-        } else {
-          System.err.println("hj");
-        }
-
+    } else if (node instanceof Phi phi) {
+      if (!phi.isSideEffectPhi()) {
+        phi.block().addPhi(phi);
       }
+    } else if (!ignore(node)) {
+      node.block().addNode(node);
     }
   }
 
-  private boolean ignore(Node node) {
-    return node instanceof ProjNode || node instanceof StartNode || node instanceof Block || node instanceof Phi;
+  private void toposort(Block block) {
+    Set<Node> visited = identitySet();
+    List<Node> order = new ArrayList<>();
+    // parameters are available from the beginning, the block is left at the end
+    block.nodes().stream().filter(node -> node instanceof FunctionParameterNode)
+        .forEach(node -> dfs(node, visited, order));
+    block.nodes().stream().filter(node -> !isTerminator(node))
+        .forEach(node -> dfs(node, visited, order));
+    block.nodes().stream().filter(NodeCollector::isTerminator)
+        .forEach(node -> dfs(node, visited, order));
+    block.setNodes(order);
+  }
+
+  private void dfs(Node node, Set<Node> visited, List<Node> order) {
+    if (node instanceof Phi || !visited.add(node)) {
+      return;
+    }
+    for (Node predecessor : node.predecessors()) {
+      if (predecessor.block() == node.block()) {
+        dfs(predecessor, visited, order);
+      }
+    }
+    if (!ignore(node)) {
+      order.add(node);
+    }
+  }
+
+  private void postorder(Block block, Set<Node> visited, List<Block> order) {
+    if (!visited.add(block)) {
+      return;
+    }
+    // visit in reverse order, so that the result is close to the order in the source code
+    for (Block successor : block.successors().reversed()) {
+      postorder(successor, visited, order);
+    }
+    order.add(block);
+  }
+
+  private static boolean isTerminator(Node node) {
+    return node instanceof ReturnNode || node instanceof BranchNode || node instanceof JumpNode;
+  }
+
+  /// Constants are used as immediate operands, so they do not need any code on their own.
+  private static boolean ignore(Node node) {
+    return node instanceof ProjNode
+        || node instanceof StartNode
+        || node instanceof ConstIntNode
+        || node instanceof UndefNode;
   }
 }

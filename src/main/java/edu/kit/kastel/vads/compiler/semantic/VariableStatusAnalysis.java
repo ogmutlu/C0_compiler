@@ -1,225 +1,215 @@
 package edu.kit.kastel.vads.compiler.semantic;
 
 import edu.kit.kastel.vads.compiler.lexer.Operator;
-import edu.kit.kastel.vads.compiler.parser.ast.*;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocArrayTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ArrayAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AssignmentTree;
+import edu.kit.kastel.vads.compiler.parser.ast.BinaryOperationTree;
+import edu.kit.kastel.vads.compiler.parser.ast.BlockTree;
+import edu.kit.kastel.vads.compiler.parser.ast.BreakTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ContinueTree;
+import edu.kit.kastel.vads.compiler.parser.ast.DeclarationTree;
+import edu.kit.kastel.vads.compiler.parser.ast.DereferenceTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ExpressionTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ForTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FunctionCallTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FunctionParameterTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FunctionTree;
+import edu.kit.kastel.vads.compiler.parser.ast.IdentExpressionTree;
+import edu.kit.kastel.vads.compiler.parser.ast.IfTree;
+import edu.kit.kastel.vads.compiler.parser.ast.LValueIdentTree;
+import edu.kit.kastel.vads.compiler.parser.ast.NameTree;
+import edu.kit.kastel.vads.compiler.parser.ast.NoOpTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ProgramTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ReturnTree;
+import edu.kit.kastel.vads.compiler.parser.ast.StatementTree;
+import edu.kit.kastel.vads.compiler.parser.ast.TernaryTree;
+import edu.kit.kastel.vads.compiler.parser.ast.UnaryOperationTree;
+import edu.kit.kastel.vads.compiler.parser.ast.WhileTree;
+import edu.kit.kastel.vads.compiler.parser.symbol.Name;
 import edu.kit.kastel.vads.compiler.parser.visitor.NoOpVisitor;
 import edu.kit.kastel.vads.compiler.parser.visitor.Unit;
 
-import org.jspecify.annotations.Nullable;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
 
-import java.util.Locale;
+/// Checks that variables are initialized on every path before they are used.
+/// Expects that all used variables are declared and that no variable shadows another one.
+class VariableStatusAnalysis implements NoOpVisitor<VariableStatusAnalysis.Scope> {
+    private final Deque<StatementTree> loopSteps = new ArrayDeque<>();
 
-/// Checks that variables are
-/// - declared before assignment
-/// - not declared twice
-/// - not initialized twice
-/// - assigned before referenced
-class VariableStatusAnalysis implements NoOpVisitor<Namespace<VariableStatusAnalysis.VariableStatus>> {
+    /// The variables that are declared and initialized at the current point in the program.
+    record Scope(Set<Name> declared, Set<Name> initialized) {
+        Scope() {
+            this(new HashSet<>(), new HashSet<>());
+        }
 
+        Scope copy() {
+            return new Scope(new HashSet<>(this.declared), new HashSet<>(this.initialized));
+        }
 
-    enum VariableStatus {
-        DECLARED,
-        INITIALIZED;
+        void initializeAll() {
+            this.initialized.addAll(this.declared);
+        }
 
-        @Override
-        public String toString() {
-            return name().toLowerCase(Locale.ROOT);
+        /// Take over what was initialized in an inner scope, except for its own variables.
+        void leave(Scope inner) {
+            for (Name name : inner.initialized) {
+                if (this.declared.contains(name)) {
+                    this.initialized.add(name);
+                }
+            }
+        }
+    }
+
+    private static void checkInitialized(NameTree name, Scope data) {
+        if (!data.initialized().contains(name.name())) {
+            throw new SemanticException("Variable " + name.name().asString() + " must be initialized before use at " + name.span());
         }
     }
 
     @Override
-    public Unit visit(AssignmentTree assignmentTree, Namespace<VariableStatus> data) {
-        assignmentTree.lValue().accept(this, data);
-        assignmentTree.expression().accept(this, data);
-
-        switch (assignmentTree.lValue()) {
-            case LValueIdentTree(var name) -> {
-                VariableStatus status = data.get(name);
-                if (assignmentTree.operator().type() == Operator.OperatorType.ASSIGN) {
-                    checkDeclared(name, status);
-                } else {
-                    checkInitialized(name, status);
-                }
-                if (status != VariableStatus.INITIALIZED) {
-                    // only update when needed, reassignment is totally fine
-                    updateStatus(data, VariableStatus.INITIALIZED, name);
-                }
-            }
+    public Unit visit(ProgramTree programTree, Scope data) {
+        for (FunctionTree function : programTree.functions()) {
+            function.accept(this, new Scope());
         }
         return Unit.INSTANCE;
     }
 
-    private static void checkDeclared(NameTree name, @Nullable VariableStatus status) {
-        if (status == null) {
-            throw new SemanticException("Variable " + name + " must be declared before assignment");
+    @Override
+    public Unit visit(FunctionTree functionTree, Scope data) {
+        for (FunctionParameterTree parameter : functionTree.parameters()) {
+            parameter.accept(this, data);
         }
-    }
-
-    private static void checkInitialized(NameTree name, @Nullable VariableStatus status) {
-        if (status == null || status == VariableStatus.DECLARED) {
-            throw new SemanticException("Variable " + name + " must be initialized before use");
-        }
-    }
-
-    private static void checkUndeclared(NameTree name, @Nullable VariableStatus status) {
-        if (status != null) {
-            throw new SemanticException("Variable " + name + " is already declared");
-        }
+        return functionTree.body().accept(this, data);
     }
 
     @Override
-    public Unit visit(DeclarationTree declarationTree, Namespace<VariableStatus> data) {
-        declarationTree.type().accept(this, data);
-        declarationTree.name().accept(this, data);  
+    public Unit visit(FunctionParameterTree functionParameterTree, Scope data) {
+        data.declared().add(functionParameterTree.name().name());
+        data.initialized().add(functionParameterTree.name().name());
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(BlockTree blockTree, Scope data) {
+        Scope blockScope = data.copy();
+        for (StatementTree statement : blockTree.statements()) {
+            statement.accept(this, blockScope);
+        }
+        data.leave(blockScope);
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(DeclarationTree declarationTree, Scope data) {
         if (declarationTree.initializer() != null) {
             declarationTree.initializer().accept(this, data);
+            data.initialized().add(declarationTree.name().name());
         }
-
-        checkUndeclared(declarationTree.name(), data.get(declarationTree.name()));
-        VariableStatus status = declarationTree.initializer() == null
-            ? VariableStatus.DECLARED
-            : VariableStatus.INITIALIZED;
-        updateStatus(data, status, declarationTree.name());
+        data.declared().add(declarationTree.name().name());
         return Unit.INSTANCE;
     }
 
-    private static void updateStatus(Namespace<VariableStatus> data, VariableStatus status, NameTree name) {
-        VariableStatus existing = data.get(name);
-        if (existing != null && existing.ordinal() >= status.ordinal()) {
-            throw new SemanticException("variable is already " + existing + ". Cannot be " + status + " here.");
+    @Override
+    public Unit visit(AssignmentTree assignmentTree, Scope data) {
+        assignmentTree.lValue().accept(this, data);
+        assignmentTree.expression().accept(this, data);
+        if (assignmentTree.lValue() instanceof LValueIdentTree(var name)) {
+            if (assignmentTree.operator().type() != Operator.OperatorType.ASSIGN) {
+                checkInitialized(name, data);
+            }
+            data.initialized().add(name.name());
         }
-        data.put(name, status, (_, replacement) -> replacement);
-        // data.put(name, status, (existing, replacement) -> {
-        //     if (existing.ordinal() >= replacement.ordinal()) {
-        //         throw new SemanticException("variable is already " + existing + ". Cannot be " + replacement + " here.");
-        //     }
-        //     return replacement;
-        // });
-    }
-
-    @Override
-    public Unit visit(IdentExpressionTree identExpressionTree, Namespace<VariableStatus> data) {
-        identExpressionTree.name().accept(this, data);
-        VariableStatus status = data.get(identExpressionTree.name());
-        checkInitialized(identExpressionTree.name(), status);
-        return Unit.INSTANCE;
-    }
-
-
-
-    @Override
-    public Unit visit(NoOpTree noOpTree, Namespace<VariableStatus> data) {
         return Unit.INSTANCE;
     }
 
     @Override
-    public Unit visit(TernaryTree ternaryTree, Namespace<VariableStatus> data) {
+    public Unit visit(IfTree ifTree, Scope data) {
+        ifTree.condition().accept(this, data);
+        Scope thenScope = data.copy();
+        ifTree.thenBranch().accept(this, thenScope);
+        if (ifTree.elseBranch() != null) {
+            Scope elseScope = data.copy();
+            ifTree.elseBranch().accept(this, elseScope);
+            thenScope.initialized().retainAll(elseScope.initialized());
+            data.leave(thenScope);
+        }
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(WhileTree whileTree, Scope data) {
+        whileTree.condition().accept(this, data);
+        this.loopSteps.push(new NoOpTree(whileTree.span()));
+        whileTree.body().accept(this, data.copy());
+        this.loopSteps.pop();
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(ForTree forTree, Scope data) {
+        Scope forScope = data.copy();
+        forTree.initializer().accept(this, forScope);
+        forTree.condition().accept(this, forScope);
+        data.leave(forScope);
+
+        this.loopSteps.push(forTree.increment());
+        forTree.body().accept(this, forScope);
+        this.loopSteps.pop();
+        return forTree.increment().accept(this, forScope);
+    }
+
+    @Override
+    public Unit visit(ContinueTree continueTree, Scope data) {
+        // the step statement is executed next, so everything it uses must be initialized here
+        this.loopSteps.element().accept(this, data);
+        data.initializeAll();
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(BreakTree breakTree, Scope data) {
+        data.initializeAll();
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(ReturnTree returnTree, Scope data) {
+        returnTree.expression().accept(this, data);
+        data.initializeAll();
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(IdentExpressionTree identExpressionTree, Scope data) {
+        checkInitialized(identExpressionTree.name(), data);
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    public Unit visit(BinaryOperationTree binaryOperationTree, Scope data) {
+        binaryOperationTree.lhs().accept(this, data);
+        return binaryOperationTree.rhs().accept(this, data);
+    }
+
+    @Override
+    public Unit visit(UnaryOperationTree unaryOperationTree, Scope data) {
+        return unaryOperationTree.expression().accept(this, data);
+    }
+
+    @Override
+    public Unit visit(TernaryTree ternaryTree, Scope data) {
         ternaryTree.condition().accept(this, data);
         ternaryTree.trueExpr().accept(this, data);
-        ternaryTree.falseExpr().accept(this, data);
-        return Unit.INSTANCE;
+        return ternaryTree.falseExpr().accept(this, data);
     }
 
     @Override
-    public Unit visit(WhileTree whileTree, Namespace<VariableStatus> data) {
-        Namespace<VariableStatus> whileScope = new Namespace<>(data);
-        whileTree.condition().accept(this, whileScope);
-        whileTree.body().accept(this, whileScope);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(IfTree ifTree, Namespace<VariableStatus> data) {
-        ifTree.condition().accept(this, data);
-
-        Namespace<VariableStatus> thenScope = new Namespace<>(data);
-        if (ifTree.thenBranch() instanceof BlockTree blockTree) {
-            for (var statement : blockTree.statements()) {
-                statement.accept(this, thenScope);
-            }
-        } else {
-            ifTree.thenBranch().accept(this, thenScope);
-        }
-        
-        if (ifTree.elseBranch() != null) {
-            Namespace<VariableStatus> elseScope = new Namespace<>(data);
-            if (ifTree.elseBranch() instanceof BlockTree blockTree) {
-                for (var statement : blockTree.statements()) {
-                    statement.accept(this, elseScope);
-                }
-            } else {
-                ifTree.elseBranch().accept(this, elseScope);
-            }
-
-            for (var name : thenScope.getValues()) {
-                //System.out.println(name);
-                //System.out.println(thenScope.isOnlyInitializedHere(name));
-                //System.out.println(elseScope.isOnlyInitializedHere(name));
-                if (thenScope.isOnlyInitializedHere(name) && elseScope.isOnlyInitializedHere(name)) {
-                    data.put(new NameTree(name, null), VariableStatus.INITIALIZED, (_, replacement) -> replacement);
-                }
-            }
-        }
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(TypeTree typeTree, Namespace<VariableStatus> data) {
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(UnaryOperationTree unaryOperationTree, Namespace<VariableStatus> data) {
-        unaryOperationTree.expression().accept(this, data);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(ProgramTree programTree, Namespace<VariableStatus> data) {
-        for (var function : programTree.topLevelTrees()) {
-            function.accept(this, data);
-        }
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(NameTree nameTree, Namespace<VariableStatus> data) {
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(LiteralTree literalTree, Namespace<VariableStatus> data) {
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(LValueIdentTree lValueIdentTree, Namespace<VariableStatus> data) {
-        lValueIdentTree.name().accept(this, data);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(FunctionTree functionTree, Namespace<VariableStatus> data) {
-        functionTree.returnType().accept(this, data);
-        functionTree.name().accept(this, data);
-        Namespace<VariableStatus> functionScope = new Namespace<>(data);
-        for (FunctionParameterTree parameter : functionTree.parameters()) {
-            parameter.accept(this, functionScope);
-        }
-        functionTree.body().accept(this, functionScope);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(FunctionParameterTree functionParameterTree, Namespace<VariableStatus> data) {
-        functionParameterTree.type().accept(this, data);
-        data.put(functionParameterTree.name(), VariableStatus.INITIALIZED, (_, replacement) -> replacement);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(FunctionCallTree functionCallTree, Namespace<VariableStatus> data) {
-        functionCallTree.name().accept(this, data);
+    public Unit visit(FunctionCallTree functionCallTree, Scope data) {
         for (ExpressionTree argument : functionCallTree.arguments()) {
             argument.accept(this, data);
         }
@@ -227,163 +217,23 @@ class VariableStatusAnalysis implements NoOpVisitor<Namespace<VariableStatusAnal
     }
 
     @Override
-    public Unit visit(ForTree forTree, Namespace<VariableStatus> data) {
-        Namespace<VariableStatus> forScope = new Namespace<>(data);
-
-        if (forTree.initializer() instanceof DeclarationTree) {
-            forTree.initializer().accept(this, forScope);
-        } else {
-            forTree.initializer().accept(this, data);
-        }
-
-        forTree.condition().accept(this, forScope);
-        forTree.body().accept(this, forScope);
-        forTree.increment().accept(this, forScope);
-        return Unit.INSTANCE;
+    public Unit visit(DereferenceTree dereferenceTree, Scope data) {
+        return dereferenceTree.pointer().accept(this, data);
     }
 
     @Override
-    public Unit visit(BooleanLiteralTree booleanLiteralTree, Namespace<VariableStatus> data) {
-        return Unit.INSTANCE;
+    public Unit visit(FieldAccessTree fieldAccessTree, Scope data) {
+        return fieldAccessTree.struct().accept(this, data);
     }
 
     @Override
-    public Unit visit(BlockTree blockTree, Namespace<VariableStatus> data) {
-        Namespace<VariableStatus> blockScope = new Namespace<>(data);
-        for (var statement : blockTree.statements()) {
-            statement.accept(this, blockScope);
-            for (var name : blockScope.getValues()) {
-                if (blockScope.isOnlyInitializedHere(name)) {
-                    data.put(new NameTree(name, null), VariableStatus.INITIALIZED, (_, replacement) -> replacement);
-                }
-            }
-        }
-        return Unit.INSTANCE;
+    public Unit visit(ArrayAccessTree arrayAccessTree, Scope data) {
+        arrayAccessTree.array().accept(this, data);
+        return arrayAccessTree.index().accept(this, data);
     }
 
     @Override
-    public Unit visit(BinaryOperationTree binaryOperationTree, Namespace<VariableStatus> data) {
-        binaryOperationTree.lhs().accept(this, data);
-        binaryOperationTree.rhs().accept(this, data);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(BreakTree breakTree, Namespace<VariableStatus> data) {
-        data.setAllDefined(VariableStatus.INITIALIZED);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(ContinueTree continueTree, Namespace<VariableStatus> data) {
-        data.setAllDefined(VariableStatus.INITIALIZED);
-        return Unit.INSTANCE;
-    }
-
-    @Override
-    public Unit visit(ReturnTree returnTree, Namespace<VariableStatus> data) {
-        returnTree.expression().accept(this, data);
-        data.setAllDefined(VariableStatus.INITIALIZED);
-        return Unit.INSTANCE;
-    }
-
-}
-
-
-//// OLD VERSION
-/*
-package edu.kit.kastel.vads.compiler.semantic;
-
-import edu.kit.kastel.vads.compiler.lexer.Operator;
-import edu.kit.kastel.vads.compiler.parser.ast.AssignmentTree;
-import edu.kit.kastel.vads.compiler.parser.ast.DeclarationTree;
-import edu.kit.kastel.vads.compiler.parser.ast.IdentExpressionTree;
-import edu.kit.kastel.vads.compiler.parser.ast.LValueIdentTree;
-import edu.kit.kastel.vads.compiler.parser.ast.NameTree;
-import edu.kit.kastel.vads.compiler.parser.visitor.NoOpVisitor;
-import edu.kit.kastel.vads.compiler.parser.visitor.Unit;
-import org.jspecify.annotations.Nullable;
-
-import java.util.Locale;
-
-/// Checks that variables are
-/// - declared before assignment
-/// - not declared twice
-/// - not initialized twice
-/// - assigned before referenced
-class VariableStatusAnalysis implements NoOpVisitor<Namespace<VariableStatusAnalysis.VariableStatus>> {
-
-    @Override
-    public Unit visit(AssignmentTree assignmentTree, Namespace<VariableStatus> data) {
-        switch (assignmentTree.lValue()) {
-            case LValueIdentTree(var name) -> {
-                VariableStatus status = data.get(name);
-                if (assignmentTree.operator().type() == Operator.OperatorType.ASSIGN) {
-                    checkDeclared(name, status);
-                } else {
-                    checkInitialized(name, status);
-                }
-                if (status != VariableStatus.INITIALIZED) {
-                    // only update when needed, reassignment is totally fine
-                    updateStatus(data, VariableStatus.INITIALIZED, name);
-                }
-            }
-        }
-        return NoOpVisitor.super.visit(assignmentTree, data);
-    }
-
-    private static void checkDeclared(NameTree name, @Nullable VariableStatus status) {
-        if (status == null) {
-            throw new SemanticException("Variable " + name + " must be declared before assignment");
-        }
-    }
-
-    private static void checkInitialized(NameTree name, @Nullable VariableStatus status) {
-        if (status == null || status == VariableStatus.DECLARED) {
-            throw new SemanticException("Variable " + name + " must be initialized before use");
-        }
-    }
-
-    private static void checkUndeclared(NameTree name, @Nullable VariableStatus status) {
-        if (status != null) {
-            throw new SemanticException("Variable " + name + " is already declared");
-        }
-    }
-
-    @Override
-    public Unit visit(DeclarationTree declarationTree, Namespace<VariableStatus> data) {
-        checkUndeclared(declarationTree.name(), data.get(declarationTree.name()));
-        VariableStatus status = declarationTree.initializer() == null
-            ? VariableStatus.DECLARED
-            : VariableStatus.INITIALIZED;
-        updateStatus(data, status, declarationTree.name());
-        return NoOpVisitor.super.visit(declarationTree, data);
-    }
-
-    private static void updateStatus(Namespace<VariableStatus> data, VariableStatus status, NameTree name) {
-        data.put(name, status, (existing, replacement) -> {
-            if (existing.ordinal() >= replacement.ordinal()) {
-                throw new SemanticException("variable is already " + existing + ". Cannot be " + replacement + " here.");
-            }
-            return replacement;
-        });
-    }
-
-    @Override
-    public Unit visit(IdentExpressionTree identExpressionTree, Namespace<VariableStatus> data) {
-        VariableStatus status = data.get(identExpressionTree.name());
-        checkInitialized(identExpressionTree.name(), status);
-        return NoOpVisitor.super.visit(identExpressionTree, data);
-    }
-
-    enum VariableStatus {
-        DECLARED,
-        INITIALIZED;
-
-        @Override
-        public String toString() {
-            return name().toLowerCase(Locale.ROOT);
-        }
+    public Unit visit(AllocArrayTree allocArrayTree, Scope data) {
+        return allocArrayTree.length().accept(this, data);
     }
 }
-*/

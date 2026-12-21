@@ -1,9 +1,11 @@
 package edu.kit.kastel.vads.compiler.semantic;
 
-import java.util.ArrayList;
-
+import edu.kit.kastel.vads.compiler.parser.ast.ExpressionTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ProgramTree;
+import edu.kit.kastel.vads.compiler.parser.type.Type;
 import edu.kit.kastel.vads.compiler.parser.visitor.RecursivePostorderVisitor;
+
+import java.util.Map;
 
 public class SemanticAnalysis {
 
@@ -13,15 +15,16 @@ public class SemanticAnalysis {
         this.program = program;
     }
 
-    public void analyze() {
+    /// {@return the types of all expressions in the program, compared by identity}
+    public Map<ExpressionTree, Type> analyze() {
         this.program.accept(new RecursivePostorderVisitor<>(new IntegerLiteralRangeAnalysis()), new Namespace<>());
-        this.program.accept(new RecursivePostorderVisitor<>(new LoopAnalysis()), new ArrayList<>());
-        this.program.accept(new RecursivePostorderVisitor<>(new ReturnAnalysis()), new ArrayList<>());
-        this.program.accept(new TypeCheckingAnalysis(), new Namespace<>());
-
-        //this.program.accept(new RecursivePostorderVisitor<>(new VariableStatusAnalysis()), new Namespace<>());
-        this.program.accept(new VariableStatusAnalysis(), new Namespace<>());
-        
+        this.program.accept(new LoopAnalysis(), 0);
+        this.program.accept(new RecursivePostorderVisitor<>(new ReturnAnalysis()), new Namespace<>());
+        this.program.accept(new StructAnalysis(), new Namespace<>());
+        TypeCheckingAnalysis typeChecking = new TypeCheckingAnalysis();
+        this.program.accept(typeChecking, new Namespace<>());
+        this.program.accept(new VariableStatusAnalysis(), new VariableStatusAnalysis.Scope());
+        return typeChecking.types();
     }
 
 }

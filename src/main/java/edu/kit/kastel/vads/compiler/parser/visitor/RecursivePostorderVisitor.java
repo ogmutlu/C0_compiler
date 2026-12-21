@@ -1,5 +1,13 @@
 package edu.kit.kastel.vads.compiler.parser.visitor;
 
+import edu.kit.kastel.vads.compiler.parser.ast.AllocArrayTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ArrayAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.DereferenceTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldTree;
+import edu.kit.kastel.vads.compiler.parser.ast.NullTree;
+import edu.kit.kastel.vads.compiler.parser.ast.StructTree;
 import edu.kit.kastel.vads.compiler.parser.ast.AssignmentTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BinaryOperationTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BooleanLiteralTree;
@@ -146,7 +154,11 @@ public class RecursivePostorderVisitor<T, R> implements Visitor<T, R> {
     public R visit(ProgramTree programTree, T data) {
         R r;
         T d = data;
-        for (FunctionTree tree : programTree.topLevelTrees()) {
+        for (StructTree tree : programTree.structs()) {
+            r = tree.accept(this, d);
+            d = accumulate(data, r);
+        }
+        for (FunctionTree tree : programTree.functions()) {
             r = tree.accept(this, d);
             d = accumulate(data, r);
         }
@@ -214,6 +226,68 @@ public class RecursivePostorderVisitor<T, R> implements Visitor<T, R> {
     public R visit(FunctionParameterTree functionParameterTree, T data) {
         R r = functionParameterTree.type().accept(this, data);
         r = functionParameterTree.name().accept(this, accumulate(data, r));
+        r = this.visitor.visit(functionParameterTree, accumulate(data, r));
+        return r;
+    }
+
+    @Override
+    public R visit(NullTree nullTree, T data) {
+        return this.visitor.visit(nullTree, data);
+    }
+
+    @Override
+    public R visit(DereferenceTree dereferenceTree, T data) {
+        R r = dereferenceTree.pointer().accept(this, data);
+        r = this.visitor.visit(dereferenceTree, accumulate(data, r));
+        return r;
+    }
+
+    @Override
+    public R visit(FieldAccessTree fieldAccessTree, T data) {
+        R r = fieldAccessTree.struct().accept(this, data);
+        r = fieldAccessTree.field().accept(this, accumulate(data, r));
+        r = this.visitor.visit(fieldAccessTree, accumulate(data, r));
+        return r;
+    }
+
+    @Override
+    public R visit(ArrayAccessTree arrayAccessTree, T data) {
+        R r = arrayAccessTree.array().accept(this, data);
+        r = arrayAccessTree.index().accept(this, accumulate(data, r));
+        r = this.visitor.visit(arrayAccessTree, accumulate(data, r));
+        return r;
+    }
+
+    @Override
+    public R visit(AllocTree allocTree, T data) {
+        R r = allocTree.type().accept(this, data);
+        r = this.visitor.visit(allocTree, accumulate(data, r));
+        return r;
+    }
+
+    @Override
+    public R visit(AllocArrayTree allocArrayTree, T data) {
+        R r = allocArrayTree.type().accept(this, data);
+        r = allocArrayTree.length().accept(this, accumulate(data, r));
+        r = this.visitor.visit(allocArrayTree, accumulate(data, r));
+        return r;
+    }
+
+    @Override
+    public R visit(StructTree structTree, T data) {
+        R r = structTree.name().accept(this, data);
+        for (FieldTree field : structTree.fields()) {
+            r = field.accept(this, accumulate(data, r));
+        }
+        r = this.visitor.visit(structTree, accumulate(data, r));
+        return r;
+    }
+
+    @Override
+    public R visit(FieldTree fieldTree, T data) {
+        R r = fieldTree.type().accept(this, data);
+        r = fieldTree.name().accept(this, accumulate(data, r));
+        r = this.visitor.visit(fieldTree, accumulate(data, r));
         return r;
     }
 

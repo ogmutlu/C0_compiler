@@ -1,5 +1,9 @@
 package edu.kit.kastel.vads.compiler.ir;
 
+import edu.kit.kastel.vads.compiler.ir.node.ArrayElementNode;
+import edu.kit.kastel.vads.compiler.ir.node.LoadNode;
+import edu.kit.kastel.vads.compiler.ir.node.NullCheckNode;
+import edu.kit.kastel.vads.compiler.ir.node.StoreNode;
 import edu.kit.kastel.vads.compiler.ir.node.AddNode;
 import edu.kit.kastel.vads.compiler.ir.node.BitwiseAndNode;
 import edu.kit.kastel.vads.compiler.ir.node.BitwiseNotNode;
@@ -32,8 +36,8 @@ import edu.kit.kastel.vads.compiler.ir.node.SubNode;
 import edu.kit.kastel.vads.compiler.ir.node.UndefNode;
 import edu.kit.kastel.vads.compiler.ir.optimize.Optimizer;
 import edu.kit.kastel.vads.compiler.parser.symbol.Name;
-import edu.kit.kastel.vads.compiler.parser.type.Type;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -49,6 +53,7 @@ class GraphConstructor {
     private final Map<Block, Node> currentSideEffect = new HashMap<>();
     private final Map<Block, Phi> incompleteSideEffectPhis = new HashMap<>();
     private final Set<Block> sealedBlocks = new HashSet<>();
+    private final Map<Phi, Node> replacedPhis = new HashMap<>();
     private Block currentBlock;
     private int blockCounter = 0;
 
@@ -100,8 +105,9 @@ class GraphConstructor {
         return this.optimizer.transform(new ShrNode(currentBlock(), left, right));
     }
 
-    public Node newReturn(Node result) {
-        return new ReturnNode(currentBlock(), readCurrentSideEffect(), result);
+    public void newReturn(Node result) {
+        this.graph.endBlock().addPredecessor(new ReturnNode(currentBlock(), readCurrentSideEffect(), result));
+        leaveBlock();
     }
 
     public Node newConstInt(int value) {
@@ -138,11 +144,18 @@ class GraphConstructor {
     Node readVariable(Name variable, Block block) {
         Node node = this.currentDef.getOrDefault(variable, Map.of()).get(block);
         if (node != null) {
-            return node;
+            return resolve(node);
         }
         return readVariableRecursive(variable, block);
     }
 
+    /// Definitions might still refer to phis that were found to be trivial later on
+    private Node resolve(Node node) {
+        while (node instanceof Phi phi && this.replacedPhis.containsKey(phi)) {
+            node = this.replacedPhis.get(phi);
+        }
+        return node;
+    }
 
     private Node readVariableRecursive(Name variable, Block block) {
         Node val;
@@ -184,10 +197,11 @@ class GraphConstructor {
         }
 
         // Remember all users except the phi itself
-        Set<Node> users = new HashSet<>(phi.graph().successors(phi));
-        users.remove(phi);
+        List<Node> users = new ArrayList<>(phi.graph().successors(phi));
+        users.removeIf(user -> user == phi);
 
         // Reroute all uses of phi to same and remove phi
+        this.replacedPhis.put(phi, same);
         for (Node use : users) {
             for (int i = 0; i < use.predecessors().size(); i++) {
                 if (use.predecessor(i) == phi) {
@@ -198,11 +212,11 @@ class GraphConstructor {
 
         // Try to recursively remove all phi users, which might have become trivial
         for (Node use : users) {
-            if (use instanceof Phi) {
-                tryRemoveTrivialPhi((Phi) use);
+            if (use instanceof Phi userPhi && !this.replacedPhis.containsKey(userPhi)) {
+                tryRemoveTrivialPhi(userPhi);
             }
         }
-        return same;
+        return resolve(same);
     }
 
     void sealBlock(Block block) {
@@ -231,7 +245,7 @@ class GraphConstructor {
     private Node readSideEffect(Block block) {
         Node node = this.currentSideEffect.get(block);
         if (node != null) {
-            return node;
+            return resolve(node);
         }
         return readSideEffectRecursive(block);
     }
@@ -239,13 +253,13 @@ class GraphConstructor {
     private Node readSideEffectRecursive(Block block) {
         Node val;
         if (!this.sealedBlocks.contains(block)) {
-            val = new Phi(block);
+            val = new Phi(block, true);
             Phi old = this.incompleteSideEffectPhis.put(block, (Phi) val);
             assert old == null : "double readSideEffectRecursive for " + block;
         } else if (block.predecessors().size() == 1) {
             val = readSideEffect(block.predecessors().getFirst().block());
         } else {
-            val = new Phi(block);
+            val = new Phi(block, true);
             writeSideEffect(block, val);
             val = addPhiOperands((Phi) val);
         }
@@ -276,12 +290,12 @@ class GraphConstructor {
         return this.optimizer.transform(new GeNode(this.currentBlock, left, right));
     }
 
-    public Node newEq(Node left, Node right) {
-        return this.optimizer.transform(new EqNode(this.currentBlock, left, right));
+    public Node newEq(Node left, Node right, boolean wide) {
+        return this.optimizer.transform(new EqNode(this.currentBlock, left, right, wide));
     }
 
-    public Node newNe(Node left, Node right) {
-        return this.optimizer.transform(new NeNode(this.currentBlock, left, right));
+    public Node newNe(Node left, Node right, boolean wide) {
+        return this.optimizer.transform(new NeNode(this.currentBlock, left, right, wide));
     }
 
     public Node newBitwiseAnd(Node left, Node right) {
@@ -304,23 +318,55 @@ class GraphConstructor {
         return new UndefNode(this.currentBlock);
     }
 
-    public void newBranch(Block block, Node condition, Block trueBlock, Block falseBlock) {
-        BranchNode branch = new BranchNode(block, condition, trueBlock, falseBlock);
+    public void newBranch(Node condition, Block trueBlock, Block falseBlock) {
+        BranchNode branch = new BranchNode(currentBlock(), condition, trueBlock, falseBlock);
         trueBlock.addPredecessor(branch);
         falseBlock.addPredecessor(branch);
     }
 
-    public void newJump(Block from, Block to) {
-        JumpNode jump = new JumpNode(from, to);
-        to.addPredecessor(jump);
+    /// Jump to the given block, unless the end of the current block is never reached.
+    public void newJump(Block to) {
+        if (isReachable()) {
+            to.addPredecessor(new JumpNode(currentBlock(), to));
+            leaveBlock();
+        }
     }
 
-    public Node newFunctionCall(String name, Block block, List<Node> arguments) {
-        return new FunctionCallNode(name, block, arguments);
+    /// {@return whether code in the current block can be executed}
+    public boolean isReachable() {
+        return currentBlock() == this.graph.startBlock()
+            || !this.sealedBlocks.contains(currentBlock())
+            || !currentBlock().predecessors().isEmpty();
     }
 
-    public Node newFunctionParameter(String name, Type type) {
-        return new FunctionParameterNode(name, type, this.currentBlock);
+    /// Everything until the next call to [#setCurrentBlock(Block)] is unreachable.
+    private void leaveBlock() {
+        setCurrentBlock(newBlock());
+        sealBlock(currentBlock());
+    }
+
+    public Node newFunctionCall(String name, List<Node> arguments) {
+        return new FunctionCallNode(currentBlock(), name, arguments, readCurrentSideEffect());
+    }
+
+    public Node newFunctionParameter(String name, int index) {
+        return new FunctionParameterNode(currentBlock(), name, index);
+    }
+
+    public Node newNullCheck(Node pointer) {
+        return new NullCheckNode(currentBlock(), pointer, readCurrentSideEffect());
+    }
+
+    public Node newArrayElement(Node array, Node index, int elementSize) {
+        return new ArrayElementNode(currentBlock(), array, index, elementSize, readCurrentSideEffect());
+    }
+
+    public Node newLoad(Node address, int offset, boolean wide) {
+        return new LoadNode(currentBlock(), address, offset, wide, readCurrentSideEffect());
+    }
+
+    public Node newStore(Node address, int offset, Node value, boolean wide) {
+        return new StoreNode(currentBlock(), address, offset, value, wide, readCurrentSideEffect());
     }
 
     public void setCurrentBlock(Block block) {

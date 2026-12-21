@@ -1,6 +1,7 @@
 package edu.kit.kastel.vads.compiler.ir.util;
 
 import edu.kit.kastel.vads.compiler.ir.IrGraph;
+import edu.kit.kastel.vads.compiler.ir.node.ArrayElementNode;
 import edu.kit.kastel.vads.compiler.ir.node.BinaryOperationNode;
 import edu.kit.kastel.vads.compiler.ir.node.BitwiseNotNode;
 import edu.kit.kastel.vads.compiler.ir.node.Block;
@@ -9,13 +10,16 @@ import edu.kit.kastel.vads.compiler.ir.node.ConstIntNode;
 import edu.kit.kastel.vads.compiler.ir.node.FunctionCallNode;
 import edu.kit.kastel.vads.compiler.ir.node.FunctionParameterNode;
 import edu.kit.kastel.vads.compiler.ir.node.JumpNode;
+import edu.kit.kastel.vads.compiler.ir.node.LoadNode;
 import edu.kit.kastel.vads.compiler.ir.node.LogicalNotNode;
 import edu.kit.kastel.vads.compiler.ir.node.Node;
+import edu.kit.kastel.vads.compiler.ir.node.NullCheckNode;
 import edu.kit.kastel.vads.compiler.ir.node.Phi;
 import edu.kit.kastel.vads.compiler.ir.node.ProjNode;
 import edu.kit.kastel.vads.compiler.ir.node.ProjNode.SimpleProjectionInfo;
 import edu.kit.kastel.vads.compiler.ir.node.ReturnNode;
 import edu.kit.kastel.vads.compiler.ir.node.StartNode;
+import edu.kit.kastel.vads.compiler.ir.node.StoreNode;
 import edu.kit.kastel.vads.compiler.ir.node.UndefNode;
 
 import java.util.Collection;
@@ -253,6 +257,7 @@ public class YCompPrinter {
             case UndefNode _ -> VcgColor.NORMAL;
             case FunctionCallNode _ -> VcgColor.NORMAL;
             case FunctionParameterNode _ -> VcgColor.NORMAL;
+            case NullCheckNode _, ArrayElementNode _, LoadNode _, StoreNode _ -> VcgColor.NORMAL;
         };
     }
 

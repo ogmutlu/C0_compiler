@@ -9,7 +9,8 @@ import java.util.List;
 
 /// The base class for all nodes.
 public sealed abstract class Node permits BinaryOperationNode, Block, ConstIntNode, BitwiseNotNode, LogicalNotNode, 
-Phi, ProjNode, ReturnNode, StartNode, BranchNode, JumpNode, UndefNode, FunctionCallNode, FunctionParameterNode {
+Phi, ProjNode, ReturnNode, StartNode, BranchNode, JumpNode, UndefNode, FunctionCallNode, FunctionParameterNode,
+NullCheckNode, ArrayElementNode, LoadNode, StoreNode {
     private final IrGraph graph;
     private final Block block;
     private final List<Node> predecessors = new ArrayList<>();
@@ -18,7 +19,6 @@ Phi, ProjNode, ReturnNode, StartNode, BranchNode, JumpNode, UndefNode, FunctionC
     protected Node(Block block, Node... predecessors) {
         this.graph = block.graph();
         this.block = block;
-        //this.block.addNode(this);
         this.predecessors.addAll(List.of(predecessors));
         for (Node predecessor : predecessors) {
             graph.registerSuccessor(predecessor, this);

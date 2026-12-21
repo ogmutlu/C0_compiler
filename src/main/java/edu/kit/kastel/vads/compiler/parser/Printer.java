@@ -1,5 +1,13 @@
 package edu.kit.kastel.vads.compiler.parser;
 
+import edu.kit.kastel.vads.compiler.parser.ast.AllocArrayTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ArrayAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.DereferenceTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldTree;
+import edu.kit.kastel.vads.compiler.parser.ast.NullTree;
+import edu.kit.kastel.vads.compiler.parser.ast.StructTree;
 import edu.kit.kastel.vads.compiler.parser.ast.AssignmentTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BinaryOperationTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BlockTree;
@@ -17,7 +25,6 @@ import edu.kit.kastel.vads.compiler.parser.ast.NameTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ReturnTree;
 import edu.kit.kastel.vads.compiler.parser.ast.Tree;
 import edu.kit.kastel.vads.compiler.parser.ast.DeclarationTree;
-import edu.kit.kastel.vads.compiler.parser.ast.ExpressionTree;
 import edu.kit.kastel.vads.compiler.parser.ast.FunctionTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ProgramTree;
 import edu.kit.kastel.vads.compiler.parser.ast.StatementTree;
@@ -68,16 +75,18 @@ public class Printer {
                 space();
                 printTree(name);
                 print("(");
-                for (FunctionParameterTree parameter : parameters) {
-                    printTree(parameter);
-                }
+                printList(parameters);
                 print(")");
                 space();
                 printTree(body);
             }
             case NameTree(var name, _) -> print(name.asString());
-            case ProgramTree(var topLevelTrees) -> {
-                for (FunctionTree function : topLevelTrees) {
+            case ProgramTree(var structs, var functions, _) -> {
+                for (StructTree struct : structs) {
+                    printTree(struct);
+                    lineBreak();
+                }
+                for (FunctionTree function : functions) {
                     printTree(function);
                     lineBreak();
                 }
@@ -176,16 +185,10 @@ public class Printer {
                 printTree(falseExpr);
                 print(")");
             }
-            case FunctionCallTree(var name, var arguments) -> {
+            case FunctionCallTree(var name, var arguments, _) -> {
                 printTree(name);
                 print("(");
-                ExpressionTree lastArgument = arguments.get(arguments.size() - 1);
-                for (ExpressionTree argument : arguments) {
-                    printTree(argument);
-                    if (argument != lastArgument) {
-                        print(", ");
-                    }
-                }
+                printList(arguments);
                 print(")");
             }
             case FunctionParameterTree(var type, var name) -> {
@@ -193,6 +196,63 @@ public class Printer {
                 space();
                 printTree(name);
             }
+            case StructTree(var name, var fields, _) -> {
+                print("struct ");
+                printTree(name);
+                print(" {");
+                lineBreak();
+                this.indentDepth++;
+                for (FieldTree field : fields) {
+                    printTree(field);
+                }
+                this.indentDepth--;
+                print("}");
+                semicolon();
+            }
+            case FieldTree(var type, var name) -> {
+                printTree(type);
+                space();
+                printTree(name);
+                semicolon();
+            }
+            case NullTree(_) -> print("NULL");
+            case DereferenceTree(var pointer, _) -> {
+                print("(*");
+                printTree(pointer);
+                print(")");
+            }
+            case FieldAccessTree(var struct, var field) -> {
+                printTree(struct);
+                print(".");
+                printTree(field);
+            }
+            case ArrayAccessTree(var array, var index, _) -> {
+                printTree(array);
+                print("[");
+                printTree(index);
+                print("]");
+            }
+            case AllocTree(var type, _) -> {
+                print("alloc(");
+                printTree(type);
+                print(")");
+            }
+            case AllocArrayTree(var type, var length, _) -> {
+                print("alloc_array(");
+                printTree(type);
+                print(", ");
+                printTree(length);
+                print(")");
+            }
+        }
+    }
+
+    private void printList(List<? extends Tree> trees) {
+        for (int i = 0; i < trees.size(); i++) {
+            if (i > 0) {
+                print(", ");
+            }
+            printTree(trees.get(i));
         }
     }
 

@@ -1,5 +1,13 @@
 package edu.kit.kastel.vads.compiler.parser.visitor;
 
+import edu.kit.kastel.vads.compiler.parser.ast.NullTree;
+import edu.kit.kastel.vads.compiler.parser.ast.DereferenceTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ArrayAccessTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocTree;
+import edu.kit.kastel.vads.compiler.parser.ast.AllocArrayTree;
+import edu.kit.kastel.vads.compiler.parser.ast.StructTree;
+import edu.kit.kastel.vads.compiler.parser.ast.FieldTree;
 import edu.kit.kastel.vads.compiler.parser.ast.AssignmentTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BinaryOperationTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BlockTree;
@@ -140,6 +148,46 @@ public interface NoOpVisitor<T> extends Visitor<T, Unit> {
 
     @Override
     default Unit visit(FunctionParameterTree functionParameterTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(NullTree nullTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(DereferenceTree dereferenceTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(FieldAccessTree fieldAccessTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(ArrayAccessTree arrayAccessTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(AllocTree allocTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(AllocArrayTree allocArrayTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(StructTree structTree, T data) {
+        return Unit.INSTANCE;
+    }
+
+    @Override
+    default Unit visit(FieldTree fieldTree, T data) {
         return Unit.INSTANCE;
     }
 }

@@ -35,10 +35,17 @@ public class Lexer {
             case ')' -> separator(SeparatorType.PAREN_CLOSE);
             case '{' -> separator(SeparatorType.BRACE_OPEN);
             case '}' -> separator(SeparatorType.BRACE_CLOSE);
+            case '[' -> separator(SeparatorType.BRACKET_OPEN);
+            case ']' -> separator(SeparatorType.BRACKET_CLOSE);
             case ';' -> separator(SeparatorType.SEMICOLON);
             case ',' -> separator(SeparatorType.COMMA);
-            
-            case '-' -> singleOrAssign(OperatorType.MINUS, OperatorType.ASSIGN_MINUS);
+
+            case '-' -> {
+                if (hasMore(1) && peek(1) == '>') {
+                    yield new Operator(OperatorType.ARROW, buildSpan(2));
+                }
+                yield singleOrAssign(OperatorType.MINUS, OperatorType.ASSIGN_MINUS);
+            }
             case '+' -> singleOrAssign(OperatorType.PLUS, OperatorType.ASSIGN_PLUS);
             case '*' -> singleOrAssign(OperatorType.MUL, OperatorType.ASSIGN_MUL);
             case '/' -> singleOrAssign(OperatorType.DIV, OperatorType.ASSIGN_DIV);
@@ -53,6 +60,7 @@ public class Lexer {
             case '&' -> doubleOrSingle(OperatorType.LOGICAL_AND, OperatorType.BITWISE_AND, null, OperatorType.ASSIGN_AND);
             case '|' -> doubleOrSingle(OperatorType.LOGICAL_OR, OperatorType.BITWISE_OR, null, OperatorType.ASSIGN_OR);
 
+            case '.' -> new Operator(OperatorType.DOT, buildSpan(1));
             case '~' -> new Operator(OperatorType.BITWISE_NOT, buildSpan(1));
             case '?' -> new Operator(OperatorType.QUESTION, buildSpan(1));
             case ':' -> new Operator(OperatorType.COLON, buildSpan(1));
@@ -209,14 +217,14 @@ public class Lexer {
         return new Operator(single, buildSpan(1));
     }
 
-    private Token doubleOrSingle(OperatorType doubleOp, OperatorType singleOp, OperatorType doubleAssign, OperatorType singleAssign) {
+    private Token doubleOrSingle(OperatorType doubleOp, OperatorType singleOp, @Nullable OperatorType doubleAssign, OperatorType singleAssign) {
         if (hasMore(1) && peek(1) == doubleOp.toString().charAt(1)) {
             if (hasMore(2) && peek(2) == '=' && doubleAssign != null) {
                 return new Operator(doubleAssign, buildSpan(3));
             }
             return new Operator(doubleOp, buildSpan(2));
         }
-        if (hasMore(1) && peek(1) == '=' && singleAssign != null) {
+        if (hasMore(1) && peek(1) == '=') {
             return new Operator(singleAssign, buildSpan(2));
         }
         return new Operator(singleOp, buildSpan(1));
