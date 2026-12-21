@@ -58,6 +58,21 @@ It can still make sense to start with simple, naive implementations to have some
 This is more or less just a placeholder.
 You most likely just want to fully replace it with your register allocation and instruction selection.
 
+## Tests
+
+`./gradlew test` compiles and executes all programs in `src/test/resources/programs`.
+They are grouped by the lab that introduced the tested feature.
+The first lines of a program describe what should happen:
+
+```c
+// expect: exit 5
+// input: hello
+// output: hello
+```
+
+`expect` is one of `parse error`, `semantic error`, `timeout`, `exit <code>`, `SIGFPE`, `SIGSEGV` or `SIGABRT`.
+`input` and `output` are optional. To add a test, just add another file.
+
 ## Debugging Utilities
 
 There is a chance something won't work on the first try.

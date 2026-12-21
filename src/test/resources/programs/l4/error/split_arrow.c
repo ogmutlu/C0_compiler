@@ -1,0 +1,9 @@
+// expect: parse error
+struct Point {
+  int x;
+  int y;
+};
+int main() {
+  struct Point* p = alloc(struct Point);
+  return p- >x;
+}

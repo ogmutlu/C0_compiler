@@ -1,0 +1,5 @@
+// expect: SIGABRT
+int main() {
+  int[] a = alloc_array(int, 3);
+  return a[-1];
+}

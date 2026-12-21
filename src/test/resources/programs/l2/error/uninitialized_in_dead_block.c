@@ -1,0 +1,9 @@
+// expect: semantic error
+int main() {
+  int x;
+  return 1;
+  {
+    int y;
+    x = y + 1;
+  }
+}

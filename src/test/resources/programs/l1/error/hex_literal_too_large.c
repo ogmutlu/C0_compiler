@@ -1,0 +1,4 @@
+// expect: semantic error
+int main() {
+  return 0x100000000;
+}
