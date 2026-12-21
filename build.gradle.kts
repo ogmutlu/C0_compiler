@@ -28,3 +28,18 @@ java {
 tasks.test {
     useJUnitPlatform()
 }
+
+// run.sh uses the same Java version, even if a different one is installed
+val writeJavaHome by tasks.registering {
+    val javaHome = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath.asFile.path }
+    val file = layout.buildDirectory.file("java-home")
+    inputs.property("javaHome", javaHome)
+    outputs.file(file)
+    doLast {
+        file.get().asFile.writeText(javaHome.get())
+    }
+}
+
+tasks.installDist {
+    dependsOn(writeJavaHome)
+}
