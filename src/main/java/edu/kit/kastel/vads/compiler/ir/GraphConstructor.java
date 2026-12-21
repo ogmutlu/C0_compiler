@@ -10,6 +10,8 @@ import edu.kit.kastel.vads.compiler.ir.node.BranchNode;
 import edu.kit.kastel.vads.compiler.ir.node.ConstIntNode;
 import edu.kit.kastel.vads.compiler.ir.node.DivNode;
 import edu.kit.kastel.vads.compiler.ir.node.EqNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionCallNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionParameterNode;
 import edu.kit.kastel.vads.compiler.ir.node.GeNode;
 import edu.kit.kastel.vads.compiler.ir.node.GtNode;
 import edu.kit.kastel.vads.compiler.ir.node.JumpNode;
@@ -30,9 +32,11 @@ import edu.kit.kastel.vads.compiler.ir.node.SubNode;
 import edu.kit.kastel.vads.compiler.ir.node.UndefNode;
 import edu.kit.kastel.vads.compiler.ir.optimize.Optimizer;
 import edu.kit.kastel.vads.compiler.parser.symbol.Name;
+import edu.kit.kastel.vads.compiler.parser.type.Type;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -309,6 +313,14 @@ class GraphConstructor {
     public void newJump(Block from, Block to) {
         JumpNode jump = new JumpNode(from, to);
         to.addPredecessor(jump);
+    }
+
+    public Node newFunctionCall(String name, Block block, List<Node> arguments) {
+        return new FunctionCallNode(name, block, arguments);
+    }
+
+    public Node newFunctionParameter(String name, Type type) {
+        return new FunctionParameterNode(name, type, this.currentBlock);
     }
 
     public void setCurrentBlock(Block block) {

@@ -31,6 +31,8 @@ import edu.kit.kastel.vads.compiler.ir.node.NeNode;
 import edu.kit.kastel.vads.compiler.ir.node.BitwiseAndNode;
 import edu.kit.kastel.vads.compiler.ir.node.BitwiseXorNode;
 import edu.kit.kastel.vads.compiler.ir.node.BitwiseOrNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionCallNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionParameterNode;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -45,10 +47,16 @@ import static edu.kit.kastel.vads.compiler.ir.util.NodeSupport.predecessorSkipPr
 
 public class CodeGenerator {
 
-    private static List<Block> blocks = new ArrayList<>();
-
     private static final String[] PHYSICAL_REGS = {
-        "%r10d", "%r11d", "%r12d", "%r13d", "%r14d", "%r15d" //, "%ebx", "%ecx", "%esi", "%edi"
+        "%r10d", "%r11d", "%r12d", "%r13d", "%r14d", "%r15d", "%ebx", "%esi", "%edi" 
+    };
+
+    private static final String[] CALLEE_SAVED_REGS = {
+        "%ebx", "%ebp", "%r12d", "%r13d", "%r14d", "%r15d", "%esp"
+    };
+
+    private static final String[] CALLER_SAVED_REGS = {
+        "%edi", "%esi", "%edx", "%ecx", "%r8d", "%r9d", "%r10d", "%r11d", "%eax"
     };
 
     private static int maxSpillSlot = 0;
@@ -92,22 +100,33 @@ public class CodeGenerator {
         StringBuilder builder = new StringBuilder();
         // Add GNU assembly directives
         builder.append(".global main\n");
-        builder.append(".global _main\n");
+        for (IrGraph graph : program) {
+            builder.append(".global ").append("_").append(graph.name()).append("\n");
+        }
+        //builder.append(".global _main\n");
         builder.append(".text\n");
         builder.append("main:\n");
         builder.append("call _main\n");
         builder.append("movq %rax, %rdi\n");
         builder.append("movq $0x3C, %rax\n");
         builder.append("syscall\n");
-        builder.append("_main:\n");
-        builder.append("  pushq %rbp\n");
-        builder.append("  movq %rsp, %rbp\n");
-        int prologueStackAllocPos = builder.length();
-        builder.append("  subq $XXXX, %rsp\n"); // Placeholder
-        maxSpillSlot = 0; // Reset before codegen
+
+
         for (IrGraph graph : program) {
+            // builder.append("_main:\n");
+            // builder.append("  pushq %rbp\n");
+            // builder.append("  movq %rsp, %rbp\n");
+
+            builder.append("_").append(graph.name()).append(":\n");
+            builder.append("  pushq %rbp\n");
+            builder.append("  movq %rsp, %rbp\n");
+
+            int prologueStackAllocPos = builder.length();
+            builder.append("  subq $XXXX, %rsp\n"); // Placeholder
+            maxSpillSlot = 0; // Reset before codegen
+        
             AasmRegisterAllocator allocator = new AasmRegisterAllocator();
-            blocks = collector(graph);
+            List<Block> blocks = collector(graph);
             Map<Node, Register> registers = allocator.allocateRegisters(blocks);
                 
             for (Block block : blocks) {
@@ -127,23 +146,23 @@ public class CodeGenerator {
                 System.out.println(registers.get(node).getID());
                 System.out.println("--------------------------------");
             }
-            //builder.append("function ")
-            //    .append(graph.name())
-            //    .append(" {\n");
-            generateForGraph(graph, builder, registers);
-            //builder.append("}\n");
+
             builder.append("\n");
-            builder.append(".section .note.GNU-stack,\"\",@progbits");
+            generateForGraph(blocks, builder, registers);
             builder.append("\n");
+            
+            int totalSpillBytes = maxSpillSlot * 4;
+            String stackAlloc = String.format("  subq $%d, %%rsp\n", totalSpillBytes);
+            builder.replace(prologueStackAllocPos, prologueStackAllocPos + "  subq $XXXX, %rsp\n".length(), stackAlloc);
         }
         
-        int totalSpillBytes = maxSpillSlot * 4;
-        String stackAlloc = String.format("  subq $%d, %%rsp\n", totalSpillBytes);
-        builder.replace(prologueStackAllocPos, prologueStackAllocPos + "  subq $XXXX, %rsp\n".length(), stackAlloc);
+        builder.append("\n");
+        builder.append(".section .note.GNU-stack,\"\",@progbits");
+        builder.append("\n");
         return builder.toString();
     }
 
-    private void generateForGraph(IrGraph graph, StringBuilder builder, Map<Node, Register> registers) {
+    private void generateForGraph(List<Block> blocks, StringBuilder builder, Map<Node, Register> registers) {
         // Set<Node> visited = new HashSet<>();
         // scan(graph.endBlock(), visited, builder, registers);
 
@@ -258,6 +277,15 @@ public class CodeGenerator {
                 builder.append("  jmp ").append(targetLabel).append("\n");
             }
             case UndefNode _ -> {
+                return;
+            }
+            case FunctionCallNode call -> {
+                builder.append("\n");
+                
+                builder.append("  call _").append(call.name()).append("\n");
+                builder.append("  movl %eax, ").append(getPhysicalRegister(registers.get(call))).append("\n");
+            }
+            case FunctionParameterNode param -> {
                 return;
             }
             case ShlNode shl -> shift(builder, registers, shl, "shll");

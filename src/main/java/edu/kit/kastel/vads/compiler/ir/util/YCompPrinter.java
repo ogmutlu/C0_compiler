@@ -6,6 +6,8 @@ import edu.kit.kastel.vads.compiler.ir.node.BitwiseNotNode;
 import edu.kit.kastel.vads.compiler.ir.node.Block;
 import edu.kit.kastel.vads.compiler.ir.node.BranchNode;
 import edu.kit.kastel.vads.compiler.ir.node.ConstIntNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionCallNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionParameterNode;
 import edu.kit.kastel.vads.compiler.ir.node.JumpNode;
 import edu.kit.kastel.vads.compiler.ir.node.LogicalNotNode;
 import edu.kit.kastel.vads.compiler.ir.node.Node;
@@ -249,6 +251,8 @@ public class YCompPrinter {
             case BranchNode _ -> VcgColor.CONTROL_FLOW;
             case JumpNode _ -> VcgColor.CONTROL_FLOW;
             case UndefNode _ -> VcgColor.NORMAL;
+            case FunctionCallNode _ -> VcgColor.NORMAL;
+            case FunctionParameterNode _ -> VcgColor.NORMAL;
         };
     }
 

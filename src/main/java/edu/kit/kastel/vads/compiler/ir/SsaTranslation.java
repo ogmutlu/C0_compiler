@@ -2,6 +2,7 @@ package edu.kit.kastel.vads.compiler.ir;
 
 import edu.kit.kastel.vads.compiler.ir.node.Block;
 import edu.kit.kastel.vads.compiler.ir.node.DivNode;
+import edu.kit.kastel.vads.compiler.ir.node.FunctionParameterNode;
 import edu.kit.kastel.vads.compiler.ir.node.ModNode;
 import edu.kit.kastel.vads.compiler.ir.node.Node;
 import edu.kit.kastel.vads.compiler.ir.optimize.Optimizer;
@@ -14,6 +15,7 @@ import edu.kit.kastel.vads.compiler.parser.ast.BooleanLiteralTree;
 import edu.kit.kastel.vads.compiler.parser.ast.BreakTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ContinueTree;
 import edu.kit.kastel.vads.compiler.parser.ast.DeclarationTree;
+import edu.kit.kastel.vads.compiler.parser.ast.ExpressionTree;
 import edu.kit.kastel.vads.compiler.parser.ast.ForTree;
 import edu.kit.kastel.vads.compiler.parser.ast.FunctionCallTree;
 import edu.kit.kastel.vads.compiler.parser.ast.FunctionParameterTree;
@@ -37,7 +39,9 @@ import edu.kit.kastel.vads.compiler.parser.visitor.Visitor;
 import edu.kit.kastel.vads.compiler.ir.node.Phi;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.BinaryOperator;
 
@@ -212,6 +216,9 @@ public class SsaTranslation {
             pushSpan(functionTree);
             Node start = data.constructor.newStart();
             data.constructor.writeCurrentSideEffect(data.constructor.newSideEffectProj(start));
+            for (FunctionParameterTree parameter : functionTree.parameters()) {
+                parameter.accept(this, data);
+            }
             functionTree.body().accept(this, data);
             popSpan();
             return NOT_AN_EXPRESSION;
@@ -518,14 +525,22 @@ public class SsaTranslation {
 
         @Override
         public Optional<Node> visit(FunctionCallTree functionCallTree, SsaTranslation data) {
-            // TODO Auto-generated method stub
-            throw new UnsupportedOperationException("Unimplemented method 'visit'");
+            pushSpan(functionCallTree);
+            List<Node> arguments = new ArrayList<>();
+            for (ExpressionTree argument : functionCallTree.arguments()) {
+                arguments.add(argument.accept(this, data).orElseThrow());
+            }
+            popSpan();
+            return Optional.of(data.constructor.newFunctionCall(functionCallTree.name().name().asString(), data.currentBlock(), arguments));
         }
 
         @Override
         public Optional<Node> visit(FunctionParameterTree functionParameterTree, SsaTranslation data) {
-            // TODO Auto-generated method stub
-            throw new UnsupportedOperationException("Unimplemented method 'visit'");
+            pushSpan(functionParameterTree);
+            Node parameter = data.constructor.newFunctionParameter(functionParameterTree.name().name().asString(), functionParameterTree.type().type());
+            data.writeVariable(functionParameterTree.name().name(), data.currentBlock(), parameter);
+            popSpan();
+            return Optional.of(parameter);
         }
     }
 
